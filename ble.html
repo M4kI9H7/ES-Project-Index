@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#12305e">
+<title>사이니지 블루투스 관리</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Noto Sans KR", sans-serif; background: #f2f3f5; color: #1c1c1e; }
+  header { padding: 14px 16px; background: #12305e; color: #fff; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 18px; margin: 0; }
+  #conn-dot { font-size: 13px; padding: 4px 10px; border-radius: 12px; background: #5b6b85; }
+  #conn-dot.on { background: #1b9a4b; }
+  nav { display: flex; position: sticky; top: 0; z-index: 5; background: #fff; border-bottom: 1px solid #ddd; }
+  nav button { flex: 1; padding: 12px 0; border: 0; background: none; font-size: 15px; color: #666; border-bottom: 3px solid transparent; border-radius: 0; margin: 0; }
+  nav button.active { color: #12305e; border-bottom-color: #12305e; font-weight: 700; }
+  main { padding: 12px; max-width: 720px; margin: 0 auto; }
+  .hidden { display: none !important; }
+  .card { background: #fff; border-radius: 12px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .card h2 { font-size: 16px; margin: 0 0 10px; }
+  label { display: block; margin: 10px 0; font-size: 14px; }
+  label.row { display: flex; gap: 8px; align-items: center; }
+  input, select, textarea { width: 100%; padding: 10px; margin-top: 4px; font-size: 15px; border: 1px solid #ccc; border-radius: 8px; font-family: inherit; }
+  input[type=checkbox] { width: auto; margin: 0; }
+  input[type=range] { padding: 0; }
+  button { width: 100%; padding: 13px; margin-top: 8px; font-size: 16px; border: 0; border-radius: 10px; background: #12305e; color: #fff; font-weight: 700; }
+  button.secondary { background: #e4e8ef; color: #12305e; }
+  button:disabled { opacity: .5; }
+  .muted { color: #888; font-size: 13px; }
+  .error { color: #d62828; }
+  .ok { color: #1b7a36; }
+  .warn { background: #fff4d6; border: 1px solid #f0d27a; }
+  img.full { width: 100%; border-radius: 8px; display: block; background: #222; min-height: 60px; margin-top: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow-y: auto; margin-top: 8px; }
+  .chip { padding: 6px 10px; border-radius: 16px; background: #eceef2; font-size: 13px; user-select: none; }
+  .chip.on { background: #d62828; color: #fff; }
+  .record { background: #fff; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .record .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .record .btns { display: flex; gap: 6px; }
+  .record .btns button { width: auto; padding: 7px 10px; font-size: 13px; margin: 0; }
+  .record .btns .del { background: #fbe4e4; color: #d62828; }
+  .tag { display: inline-block; font-size: 11px; padding: 2px 6px; border-radius: 6px; background: #eceef2; margin-left: 4px; }
+  .tag.done { background: #dff3e4; color: #1b7a36; }
+  .tag.failed { background: #fbe4e4; color: #d62828; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff;
+    padding: 10px 16px; border-radius: 20px; font-size: 14px; z-index: 20; max-width: 90%; text-align: center; }
+  progress { width: 100%; height: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔵 사이니지 블루투스 관리</h1>
+  <span id="conn-dot">연결 안 됨</span>
+</header>
+
+<main>
+  <!-- 연결 -->
+  <section id="connect-card" class="card">
+    <div id="support-warn" class="card warn hidden"></div>
+    <label>관리자 비밀번호 <input id="pw" type="password" autocomplete="current-password"></label>
+    <label>한 번에 보낼 크기 <small class="muted">연결은 되는데 응답이 깨지면 작게</small>
+      <select id="chunk">
+        <option value="180" selected>180바이트 (권장)</option>
+        <option value="500">500바이트 (빠름, 최신 폰)</option>
+        <option value="100">100바이트</option>
+        <option value="20">20바이트 (오래된 폰)</option>
+      </select></label>
+    <button id="btn-connect">블루투스로 연결</button>
+    <p class="muted">근처의 <b>AI-Signage</b> 기기를 고르세요. 라즈베리파이와 페어링(등록)은 필요 없습니다.</p>
+    <p id="connect-msg" class="muted"></p>
+  </section>
+
+  <div id="app" class="hidden">
+    <nav>
+      <button data-tab="status" class="active">상태</button>
+      <button data-tab="settings">설정</button>
+      <button data-tab="records">위반기록</button>
+    </nav>
+
+    <!-- 상태 -->
+    <section id="tab-status" class="tab">
+      <div class="card" id="status">불러오는 중…</div>
+      <div class="card">
+        <h2>카메라 화면</h2>
+        <p class="muted">블루투스는 느려서 실시간 영상 대신 한 장씩 받아옵니다 (약 2~4초).</p>
+        <button id="btn-snap" class="secondary">📷 지금 화면 받기</button>
+        <label class="row"><input type="checkbox" id="auto-snap"> 10초마다 자동으로 받기</label>
+        <img id="snap" class="full hidden" alt="카메라 화면">
+      </div>
+      <div class="card">
+        <button id="btn-test">🧪 지금 화면으로 위반 시연하기</button>
+        <button id="btn-disconnect" class="secondary">연결 끊기</button>
+      </div>
+    </section>
+
+    <!-- 설정 -->
+    <section id="tab-settings" class="tab hidden">
+      <form id="settings-form">
+        <div class="card">
+          <h2>영상 소스</h2>
+          <select name="camera_source">
+            <option value="camera">실제 카메라</option>
+            <option value="demo">시연 영상</option>
+            <option value="file">실사 사진/동영상 파일</option>
+          </select>
+        </div>
+        <div class="card">
+          <h2>탐지할 물체</h2>
+          <input id="class-filter" placeholder="검색 (예: bicycle, 자전거)">
+          <div id="classes" class="chips"></div>
+          <label>신뢰도 기준 <b id="conf-val"></b>
+            <input type="range" name="confidence" min="0.2" max="0.9" step="0.05"></label>
+          <label>연속 감지 프레임 수 <input type="number" name="min_frames" min="1" max="30"></label>
+          <label>재촬영 간격(초) <input type="number" name="cooldown_sec" min="1"></label>
+        </div>
+        <div class="card">
+          <h2>AI 합성</h2>
+          <label>방식
+            <select name="ai_provider">
+              <option value="gemini">Gemini 나노바나나</option>
+              <option value="openai">OpenAI</option>
+              <option value="local">로컬 오버레이 (오프라인)</option>
+            </select></label>
+          <label>Gemini 모델 <input name="gemini_model"></label>
+          <label>합성 프롬프트 <small class="muted">{vehicle} → 탐지된 탈것 이름</small>
+            <textarea name="ai_prompt" rows="5"></textarea></label>
+        </div>
+        <div class="card">
+          <h2>사이니지 문구</h2>
+          <label>캠페인 제목 <input name="campaign_title"></label>
+          <label>대기 화면 문구 <textarea name="idle_message" rows="3"></textarea></label>
+          <label>위반 시 문구 <textarea name="slogan" rows="3"></textarea></label>
+          <label>위반 화면 표시 시간(초) <input type="number" name="display_seconds" min="3"></label>
+          <label class="row"><input type="checkbox" name="blur_faces"> 얼굴 흐림 처리</label>
+        </div>
+        <button type="submit">저장</button>
+        <p class="muted">금지구역 모양은 블루투스로는 바꿀 수 없습니다. 와이파이 관리 화면(/admin)에서 바꾸세요.</p>
+      </form>
+    </section>
+
+    <!-- 위반 기록 -->
+    <section id="tab-records" class="tab hidden">
+      <div class="card" id="stats"></div>
+      <div id="records"></div>
+      <button id="more" class="secondary">더 보기</button>
+    </section>
+  </div>
+</main>
+<div id="toast" class="hidden"></div>
+
+<script>
+// ===================================================================== 통신
+const SERVICE = '7a1c0001-5e1f-4c3a-9b6e-2f0d8c4b9a10';
+const CMD     = '7a1c0002-5e1f-4c3a-9b6e-2f0d8c4b9a10';
+const RESP    = '7a1c0003-5e1f-4c3a-9b6e-2f0d8c4b9a10';
+const MOCK = new URLSearchParams(location.search).has('mock');  // /ble?mock=1 : 블루투스 없이 시험
+const enc = new TextEncoder(), dec = new TextDecoder();
+const $ = (s) => document.querySelector(s);
+
+/** 응답 조각을 모아 "\n" 단위 메시지로 만들어 콜백 */
+class Reassembler {
+  constructor(onMessage) { this.buf = new Uint8Array(0); this.onMessage = onMessage; }
+  push(bytes) {
+    const merged = new Uint8Array(this.buf.length + bytes.length);
+    merged.set(this.buf); merged.set(bytes, this.buf.length);
+    this.buf = merged;
+    let i;
+    while ((i = this.buf.indexOf(10)) >= 0) {          // 10 = '\n'
+      const line = this.buf.slice(0, i);
+      this.buf = this.buf.slice(i + 1);
+      try { this.onMessage(JSON.parse(dec.decode(line))); } catch (e) { console.warn('깨진 응답', e); }
+    }
+  }
+  reset() { this.buf = new Uint8Array(0); }
+}
+
+class BleTransport {
+  async connect(onChunk, onDisconnect) {
+    this.device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SERVICE] }, { namePrefix: 'AI-Signage' }],
+      optionalServices: [SERVICE],
+    });
+    this.device.addEventListener('gattserverdisconnected', onDisconnect);
+    const server = await this.device.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    this.cmd = await svc.getCharacteristic(CMD);
+    const resp = await svc.getCharacteristic(RESP);
+    resp.addEventListener('characteristicvaluechanged', (e) => {
+      const v = e.target.value;
+      onChunk(new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)));
+    });
+    await resp.startNotifications();
+    return this.device.name || 'AI-Signage';
+  }
+  async write(bytes, chunk) {
+    for (let i = 0; i < bytes.length; i += chunk) {
+      await this.cmd.writeValueWithResponse(bytes.slice(i, i + chunk));
+    }
+  }
+  disconnect() { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); }
+}
+
+/** 시험용: 블루투스 대신 서버의 /api/ble_loopback 으로 같은 형식의 조각을 주고받는다 */
+class MockTransport {
+  async connect(onChunk) { this.onChunk = onChunk; this.pending = new Uint8Array(0); return 'AI-Signage (시험 모드)'; }
+  async write(bytes) {
+    const r = await fetch('/api/ble_loopback', { method: 'POST', body: bytes });
+    if (r.status === 401) throw new Error('시험 모드는 먼저 /login 에서 로그인해야 합니다');
+    for (const c of (await r.json()).chunks) {
+      this.onChunk(Uint8Array.from(atob(c), (ch) => ch.charCodeAt(0)));
+      await new Promise((ok) => setTimeout(ok, 5));
+    }
+  }
+  disconnect() {}
+}
+
+const rpc = {
+  transport: null, nextId: 1, pending: new Map(), chain: Promise.resolve(), connected: false,
+  reasm: new Reassembler((msg) => {
+    const p = rpc.pending.get(msg.id);
+    if (!p) return;
+    rpc.pending.delete(msg.id);
+    clearTimeout(p.timer);
+    if (msg.ok) p.resolve(msg.data);
+    else p.reject(Object.assign(new Error(msg.error || '오류'), { auth: msg.auth === false }));
+  }),
+  /** 요청은 한 번에 하나씩 순서대로 */
+  call(cmd, args = {}, timeoutMs = 60000) {
+    const run = () => new Promise(async (resolve, reject) => {
+      if (!rpc.connected) return reject(new Error('연결되어 있지 않습니다'));
+      const id = rpc.nextId++;
+      const chunk = +$('#chunk').value;
+      const timer = setTimeout(() => { rpc.pending.delete(id); reject(new Error('응답 시간 초과')); }, timeoutMs);
+      rpc.pending.set(id, { resolve, reject, timer });
+      const line = JSON.stringify({ id, cmd, args, pw: $('#pw').value, chunk }) + '\n';
+      try { await rpc.transport.write(enc.encode(line), chunk); }
+      catch (e) { clearTimeout(timer); rpc.pending.delete(id); reject(e); }
+    });
+    const result = rpc.chain.then(run, run);
+    rpc.chain = result.catch(() => {});
+    return result;
+  },
+};
+
+// ===================================================================== 연결
+function toast(msg, ms = 2500) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add('hidden'), ms);
+}
+function setConnected(on, name) {
+  rpc.connected = on;
+  $('#conn-dot').textContent = on ? '연결됨' : '연결 안 됨';
+  $('#conn-dot').classList.toggle('on', on);
+  $('#app').classList.toggle('hidden', !on);
+  $('#connect-card').classList.toggle('hidden', on);
+  if (!on) { autoSnap(false); for (const p of rpc.pending.values()) { clearTimeout(p.timer); p.reject(new Error('연결이 끊어졌습니다')); } rpc.pending.clear(); }
+}
+
+function checkSupport() {
+  if (MOCK) { $('#support-warn').innerHTML = '🧪 <b>시험 모드</b>: 블루투스 대신 서버와 직접 통신합니다 (/login 필요).'; $('#support-warn').classList.remove('hidden'); return true; }
+  if (!navigator.bluetooth) {
+    $('#support-warn').innerHTML = window.isSecureContext
+      ? '이 브라우저는 Web Bluetooth 를 지원하지 않습니다. <b>안드로이드 Chrome</b>으로 열어 주세요. (아이폰 Safari 미지원)'
+      : '블루투스를 쓰려면 이 페이지를 <b>https</b> 주소로 열어야 합니다. README 의 "블루투스 관리" 항목을 참고하세요.';
+    $('#support-warn').classList.remove('hidden');
+    $('#btn-connect').disabled = true;
+    return false;
+  }
+  return true;
+}
+
+$('#pw').value = localStorage.getItem('signage_pw') || '';
+$('#chunk').value = localStorage.getItem('signage_chunk') || '180';
+
+$('#btn-connect').addEventListener('click', async () => {
+  if (!$('#pw').value) return toast('비밀번호를 입력하세요');
+  $('#btn-connect').disabled = true;
+  $('#connect-msg').textContent = '연결 중…';
+  rpc.reasm.reset();
+  rpc.transport = MOCK ? new MockTransport() : new BleTransport();
+  try {
+    const name = await rpc.transport.connect((b) => rpc.reasm.push(b), () => { setConnected(false); toast('블루투스 연결이 끊어졌습니다'); });
+    rpc.connected = true;
+    await rpc.call('status', {}, 20000);           // 비밀번호 확인 겸 첫 요청
+    localStorage.setItem('signage_pw', $('#pw').value);
+    localStorage.setItem('signage_chunk', $('#chunk').value);
+    setConnected(true, name);
+    toast(`${name} 에 연결되었습니다`);
+    loadStatus(); loadSettings();
+  } catch (e) {
+    rpc.connected = false;
+    if (rpc.transport) rpc.transport.disconnect();
+    $('#connect-msg').innerHTML = `<span class="error">${e.name === 'NotFoundError' ? '기기 선택이 취소되었습니다' : e.message}</span>`;
+  } finally {
+    $('#btn-connect').disabled = !checkSupport();
+  }
+});
+$('#btn-disconnect').addEventListener('click', () => { rpc.transport.disconnect(); setConnected(false); });
+
+// ===================================================================== 탭
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.tab').forEach((t) => t.classList.add('hidden'));
+  $('#tab-' + b.dataset.tab).classList.remove('hidden');
+  if (b.dataset.tab === 'status') loadStatus();
+  if (b.dataset.tab === 'records') loadRecords(true);
+}));
+
+const fail = (e) => toast('⚠ ' + e.message, 4000);
+
+// ===================================================================== 상태
+const SOURCE = { camera: '📷 실제 카메라', demo: '🎬 시연 영상', file: '🎞 실사 파일' };
+async function loadStatus() {
+  try {
+    const s = await rpc.call('status');
+    $('#status').innerHTML = `
+      <b>영상 소스:</b> ${SOURCE[s.source] || s.source}<br>
+      <b>탐지기:</b> ${s.detector ? `<span class="ok">동작 중</span> (${s.fps} fps)` : `<span class="error">중지됨 — ${s.detector_error || ''}</span>`}<br>
+      <b>AI 합성:</b> ${s.provider}${s.provider === 'gemini' && !s.gemini_key ? ' <span class="error">(키 없음 → 로컬 합성)</span>' : ''}<br>
+      <b>오늘 위반:</b> ${s.stats.today}건 · <b>전체:</b> ${s.stats.total}건`;
+  } catch (e) { fail(e); }
+}
+async function snapshot() {
+  $('#btn-snap').disabled = true;
+  const t0 = performance.now();
+  try {
+    const r = await rpc.call('snapshot', { width: 480 });
+    $('#snap').src = 'data:image/jpeg;base64,' + r.jpeg;
+    $('#snap').classList.remove('hidden');
+    $('#btn-snap').textContent = `📷 지금 화면 받기 (방금 ${((performance.now() - t0) / 1000).toFixed(1)}초 걸림)`;
+  } catch (e) { fail(e); }
+  $('#btn-snap').disabled = false;
+}
+let snapTimer = null;
+function autoSnap(on) {
+  clearInterval(snapTimer); snapTimer = null;
+  $('#auto-snap').checked = on;
+  if (on) { snapshot(); snapTimer = setInterval(snapshot, 10000); }
+}
+$('#btn-snap').addEventListener('click', snapshot);
+$('#auto-snap').addEventListener('change', (e) => autoSnap(e.target.checked));
+$('#btn-test').addEventListener('click', async () => {
+  try { const r = await rpc.call('test_trigger'); toast(`시연 위반 #${r.id} 생성 — 사이니지 화면을 확인하세요`); }
+  catch (e) { fail(e); }
+});
+
+// ===================================================================== 설정
+const form = $('#settings-form');
+let settings = {}, classes = [];
+function renderClasses() {
+  const q = $('#class-filter').value.trim().toLowerCase();
+  const on = new Set(settings.target_classes || []);
+  $('#classes').innerHTML = '';
+  classes.filter((c) => !q || c.name.includes(q) || c.korean.includes(q) || on.has(c.name))
+    .sort((a, b) => on.has(b.name) - on.has(a.name))
+    .forEach((c) => {
+      const el = document.createElement('span');
+      el.className = 'chip' + (on.has(c.name) ? ' on' : '');
+      el.textContent = c.korean === c.name ? c.name : `${c.korean} (${c.name})`;
+      el.onclick = () => { on.has(c.name) ? on.delete(c.name) : on.add(c.name); settings.target_classes = [...on]; renderClasses(); };
+      $('#classes').appendChild(el);
+    });
+}
+$('#class-filter').addEventListener('input', renderClasses);
+form.confidence.addEventListener('input', (e) => ($('#conf-val').textContent = e.target.value));
+
+async function loadSettings() {
+  try {
+    settings = await rpc.call('get_settings');
+    classes = await rpc.call('classes');
+    for (const el of form.elements) {
+      if (!el.name || !(el.name in settings)) continue;
+      if (el.type === 'checkbox') el.checked = settings[el.name]; else el.value = settings[el.name];
+    }
+    $('#conf-val').textContent = settings.confidence;
+    renderClasses();
+  } catch (e) { fail(e); }
+}
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const values = { target_classes: settings.target_classes };
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    values[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+  try { settings = await rpc.call('set_settings', { values }); toast('저장되었습니다 ✓'); }
+  catch (e) { fail(e); }
+});
+
+// ===================================================================== 위반 기록
+let offset = 0;
+const PAGE = 15;
+async function loadRecords(reset) {
+  if (reset) { offset = 0; $('#records').innerHTML = ''; }
+  try {
+    if (reset) {
+      const st = (await rpc.call('status')).stats;
+      const by = Object.entries(st.by_label).map(([k, v]) => `${k} ${v}건`).join(' · ');
+      $('#stats').innerHTML = `<b>오늘 ${st.today}건</b> / 전체 ${st.total}건<br><span class="muted">${by || '기록 없음'}</span>`;
+    }
+    const rows = await rpc.call('violations', { limit: PAGE, offset });
+    offset += rows.length;
+    $('#more').classList.toggle('hidden', rows.length < PAGE);
+    rows.forEach(addRecord);
+  } catch (e) { fail(e); }
+}
+function addRecord(r) {
+  const el = document.createElement('div');
+  el.className = 'record';
+  el.innerHTML = `
+    <div class="top">
+      <div><b>${r.korean}</b><span class="tag ${r.status}">${r.status}</span><br>
+        <span class="muted">${r.time} · 신뢰도 ${(r.confidence * 100).toFixed(0)}%</span></div>
+      <div class="btns">
+        <button class="secondary raw">원본</button>
+        ${r.composed_path ? '<button class="secondary ai">AI</button>' : ''}
+        <button class="del">삭제</button>
+      </div>
+    </div>
+    <img class="full hidden">`;
+  const img = el.querySelector('img');
+  const show = async (kind, btn) => {
+    btn.disabled = true; btn.textContent = '…';
+    try { const t = await rpc.call('thumb', { id: r.id, kind, width: 480 }); img.src = 'data:image/jpeg;base64,' + t.jpeg; img.classList.remove('hidden'); }
+    catch (e) { fail(e); }
+    btn.disabled = false; btn.textContent = kind === 'ai' ? 'AI' : '원본';
+  };
+  el.querySelector('.raw').onclick = (e) => show('raw', e.target);
+  if (r.composed_path) el.querySelector('.ai').onclick = (e) => show('ai', e.target);
+  el.querySelector('.del').onclick = async () => {
+    if (!confirm('이 기록과 사진을 삭제할까요?')) return;
+    try { await rpc.call('delete', { id: r.id }); el.remove(); toast('삭제했습니다'); } catch (e) { fail(e); }
+  };
+  $('#records').appendChild(el);
+}
+$('#more').addEventListener('click', () => loadRecords(false));
+
+checkSupport();
+</script>
+</body>
+</html>
